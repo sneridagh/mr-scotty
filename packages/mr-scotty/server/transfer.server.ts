@@ -1170,6 +1170,65 @@ function rewriteImageReferences(
   return rewritten;
 }
 
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * Rewrites links to beamed items wherever they appear in a payload: in text
+ * blocks, teasers, link fields and rich text. Any absolute URL below the
+ * source site is looked up by its longest beamed ancestor, so views, files
+ * and anchors below an item (`/doc/@@download/file`, `/doc#part`) follow it.
+ * Links to items that are not beamed are left alone.
+ */
+function rewriteTextLinks(
+  payload: Record<string, unknown>,
+  sourceRootUrl: URL,
+  destinationBySourcePath: Map<string, string>,
+  style: ReferenceStyle,
+): Record<string, unknown> {
+  if (destinationBySourcePath.size === 0) return payload;
+  const rootPath = canonicalizePathname(sourceRootUrl.pathname);
+  const prefix = `${sourceRootUrl.origin}${rootPath === '/' ? '' : rootPath}`;
+  const pattern = new RegExp(
+    `${escapeRegExp(prefix)}(?=$|[/?#"'\\s<>\`])[^\\s"'<>\`]*`,
+    'g',
+  );
+
+  const rewriteUrl = (url: string): string => {
+    const rest = url.slice(prefix.length);
+    const cut = rest.search(/[?#]/);
+    const path = cut === -1 ? rest : rest.slice(0, cut);
+    const suffix = cut === -1 ? '' : rest.slice(cut);
+    const segments = canonicalizePathname(path).split('/').filter(Boolean);
+    for (let length = segments.length; length > 0; length -= 1) {
+      const key = `/${segments.slice(0, length).join('/')}`;
+      const destination = destinationBySourcePath.get(key);
+      if (!destination) continue;
+      const below = segments.slice(length).map((segment) => `/${segment}`);
+      const base = style.plain
+        ? sitePathOf(destination, style.rootUrl)
+        : destination;
+      return `${base}${below.join('')}${suffix}`;
+    }
+    return url;
+  };
+
+  const visit = (value: unknown): unknown => {
+    if (typeof value === 'string') {
+      return value.includes(prefix)
+        ? value.replace(pattern, rewriteUrl)
+        : value;
+    }
+    if (Array.isArray(value)) return value.map(visit);
+    if (!isRecord(value)) return value;
+    return Object.fromEntries(
+      Object.entries(value).map(([key, child]) => [key, visit(child)]),
+    );
+  };
+  return visit(payload) as Record<string, unknown>;
+}
+
 function placeholderPayload(content: ContentRecord, sourceUrl: URL) {
   const identity = getIdentity(content, sourceUrl);
   return {
@@ -1883,6 +1942,20 @@ export async function createTransferPlan(
       ),
     ),
   };
+  // Text links follow every item that is on the destination after the run:
+  // not the ones skipped for their type.
+  const destinationBySourcePath = new Map(
+    planned.flatMap((item) =>
+      item.skipReason
+        ? []
+        : [
+            [
+              sitePathOf(item.node.sourceUrl.toString(), source.rootUrl),
+              item.destinationItemUrl.toString(),
+            ],
+          ],
+    ),
+  );
   const operations: TransferOperation[] = [];
   for (const item of planned) {
     const { node, identity, status } = item;
@@ -1900,6 +1973,13 @@ export async function createTransferPlan(
               fetchImpl,
             );
       if (node.kind === 'content') {
+        // Text links first: image references then set their own fields.
+        payload = rewriteTextLinks(
+          payload,
+          source.rootUrl,
+          destinationBySourcePath,
+          referenceStyle,
+        );
         payload = rewriteImageReferences(
           payload,
           collectImageReferences(node.content, node.sourceUrl),

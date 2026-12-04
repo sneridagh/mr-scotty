@@ -15,6 +15,10 @@ The browser only starts jobs and observes their state.
 - Inline image, preview-image, and file fields are downloaded from the source and uploaded as base64 field data.
 - Image blocks and image relations are scanned for internal references.
   Referenced content is planned as a dependency and block or relation URLs are rewritten to the destination.
+- Links to items beamed in the same run are rewritten to their destination wherever they appear: text blocks, teasers, link fields, and rich text.
+  A link below an item, such as `/doc/@@download/file` or `/doc#part`, follows it.
+  Links to items that are not beamed are left as they are, and verification lists them.
+  `resolveuid` links are kept, since UUIDs are preserved.
 - You do not need to add `++api++` to source or destination URLs.
   Mr. Scotty adds the traversal segment exactly once immediately after the
   server/site root (for example, `/++api++/blog/item`), and removes it from
@@ -138,7 +142,7 @@ Image and file fields use the standard `download` metadata and base64 upload sha
 
 TODO:
 
-- Recreate non-image relations in a second pass and rewrite internal links.
+- Recreate non-image relations in a second pass.
 - Preserve creation and modification dates (needs a backend endpoint), ownership, aliases, translations, local roles, and sharing.
 - Add content-type mapping and project-specific transformer registration.
 - Add querystring preview.
