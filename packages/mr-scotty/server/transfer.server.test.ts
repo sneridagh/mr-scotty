@@ -779,6 +779,43 @@ describe('folder transfers', () => {
       blocks_layout: { items: ['img'] },
     }),
     a: child('a'),
+    // `c` links to `a` in text, a teaser and rich text, and to pages that
+    // are not beamed.
+    c: child('c', {
+      blocks: {
+        text: {
+          '@type': 'slate',
+          value: [
+            {
+              type: 'p',
+              children: [
+                {
+                  type: 'link',
+                  data: { url: `${base}/a#part` },
+                  children: [{ text: 'A' }],
+                },
+                {
+                  type: 'link',
+                  data: { url: 'https://old.example/Plone/other' },
+                  children: [{ text: 'Other' }],
+                },
+                {
+                  type: 'link',
+                  data: { url: 'https://old.example/Plone2/news/launch' },
+                  children: [{ text: 'Another site' }],
+                },
+              ],
+            },
+          ],
+        },
+        teaser: { '@type': 'teaser', href: [{ '@id': `${base}/a` }] },
+      },
+      blocks_layout: { items: ['text', 'teaser'] },
+      text: {
+        'content-type': 'text/html',
+        data: `<p><a href="${base}/a/@@download/file?x=1">File</a></p>`,
+      },
+    }),
   };
 
   function folderFetch(order = ['b', 'a']) {
@@ -831,6 +868,32 @@ describe('folder transfers', () => {
       blocks: {
         img: { url: 'https://new.example/Plone/archive/news/launch/a' },
       },
+    });
+  });
+
+  test('rewrites text links to beamed items', async () => {
+    const plan = await createTransferPlan(
+      { ...input, includeChildren: true },
+      folderFetch(['b', 'a', 'c']) as typeof fetch,
+    );
+    const payload = plan.operations.find((op) => op.id === 'c')?.payload;
+    const a = 'https://new.example/Plone/archive/news/launch/a';
+    expect(payload).toMatchObject({
+      blocks: {
+        text: {
+          value: [
+            {
+              children: [
+                { data: { url: `${a}#part` } },
+                { data: { url: 'https://old.example/Plone/other' } },
+                { data: { url: 'https://old.example/Plone2/news/launch' } },
+              ],
+            },
+          ],
+        },
+        teaser: { href: [{ '@id': a }] },
+      },
+      text: { data: `<p><a href="${a}/@@download/file?x=1">File</a></p>` },
     });
   });
 
@@ -1857,8 +1920,18 @@ describe('references and states on a server without ++api++', () => {
         '@type': 'image',
         url: 'https://old.example/Plone/images/hero.png',
       },
+      link: {
+        '@type': 'slate',
+        value: [
+          {
+            type: 'link',
+            data: { url: 'https://old.example/Plone/news/launch' },
+            children: [{ text: 'Here' }],
+          },
+        ],
+      },
     },
-    blocks_layout: { items: ['img'] },
+    blocks_layout: { items: ['img', 'link'] },
   };
 
   function fetchImpl() {
@@ -1933,6 +2006,9 @@ describe('references and states on a server without ++api++', () => {
     expect(
       (content?.payload?.blocks as Record<string, { url: string }>).img.url,
     ).toBe('/blog/images/hero.png');
+    expect(content?.payload?.blocks).toMatchObject({
+      link: { value: [{ data: { url: '/blog/news/launch' } }] },
+    });
   });
 
   test('gives an item without a source workflow its parent state', async () => {
