@@ -97,7 +97,8 @@ After a run that wrote something and was not cancelled, the job reads every writ
 - **UID:** the item keeps the UID it was written with. Dashes are ignored, because Nick stores UUIDs with them.
 - **Files:** each image and file field is there and has the size of the source file.
 - **Source URLs:** no field or block still contains the source site's URL. Summaries of other items (`items`, `parent`, `breadcrumbs`) are skipped. The check is left out when source and destination are the same site.
-- **Fields:** a field that had a value arrived empty, such as a relation the destination couldn't resolve, or a field its type lacks. Fields the plan already listed as dropped for a mapped type, unset flags, and fields the server sets itself are left out.
+- **Fields:** a field that had a value arrived empty, such as a relation the destination couldn't resolve. Fields the plan already listed as dropped for a mapped type, unset flags, and fields the server sets itself are left out.
+  Each written type's schema is read once from the destination's `@types`. Fields the type has no field for, such as `versioning_enabled` on Nick, are named once per type for the whole run instead of on every item. When the schema can't be read, empty fields are listed per item.
 
 Missing items, visibility, UIDs and files are problems; source URLs and empty fields are warnings. The check makes up to three reads per item, four items at a time, and stops when the job is cancelled.
 

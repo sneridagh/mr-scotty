@@ -137,6 +137,47 @@ describe('verifyTransfer', () => {
     expect(result.items[0].problems[3].fields).toEqual(['subtitle']);
   });
 
+  test('names fields the destination type lacks once for the run', async () => {
+    const second: TransferOperation = {
+      ...operation,
+      sourceUrl: `${operation.sourceUrl}-2`,
+      destinationUrl: `${operation.destinationUrl}-2`,
+    };
+    const fetchImpl = vi.fn(
+      async (resource: RequestInfo | URL, init?: RequestInit) => {
+        if (new URL(String(resource)).pathname.endsWith('/@types/Document')) {
+          // The type has no `subtitle` field.
+          return json({ properties: { title: {}, image: {} } });
+        }
+        return servers({ ...good, subtitle: null })(resource, init);
+      },
+    );
+    const result = await verifyTransfer(
+      { ...plan, operations: [operation, second] },
+      {
+        ...report,
+        created: [
+          ...report.created,
+          { ...report.created[0], destinationUrl: second.destinationUrl },
+        ],
+      },
+      auth,
+      fetchImpl as typeof fetch,
+    );
+    expect(result).toEqual({
+      checked: 2,
+      passed: 2,
+      items: [],
+      missingFields: [{ type: 'Document', fields: ['subtitle'], items: 2 }],
+    });
+    // The schema is read once, not per item.
+    expect(
+      fetchImpl.mock.calls.filter(([resource]) =>
+        String(resource).endsWith('/@types/Document'),
+      ),
+    ).toHaveLength(1);
+  });
+
   test('reports an item the destination does not have', async () => {
     const result = await verifyTransfer(
       plan,

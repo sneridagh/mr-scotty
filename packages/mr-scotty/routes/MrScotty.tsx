@@ -46,7 +46,7 @@ import {
   startJob,
   type JobSnapshot,
 } from '../server/jobs.server';
-import type { Verification } from '../server/verify.server';
+import type { MissingFields, Verification } from '../server/verify.server';
 import {
   Form,
   data,
@@ -1076,6 +1076,26 @@ function WorkflowWarnings({
 /** How many items with findings the Activity entry lists. */
 const VERIFICATION_ITEMS_SHOWN = 10;
 
+/** Fields a destination type lacks, once for the whole run. */
+function MissingFieldsList({ missing }: { missing: MissingFields[] }) {
+  return (
+    <ul
+      aria-label="Fields the destination does not have"
+      className="mt-1 flex flex-col gap-0.5 text-xs text-quanta-iron [overflow-wrap:anywhere]"
+    >
+      {missing.map(({ type, fields, items }) => (
+        <li key={type}>
+          {type} on the destination has no{' '}
+          {fields.length === 1 ? 'field' : 'fields'}{' '}
+          <span className="font-mono">{fields.join(', ')}</span>, so{' '}
+          {fields.length === 1 ? 'it was' : 'they were'} left out on{' '}
+          {plural(items, 'item')}.
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 /** What reading the written items back found. */
 function VerificationSummary({
   verification,
@@ -1084,17 +1104,22 @@ function VerificationSummary({
   verification: Verification;
   destinationRootUrl?: string;
 }) {
-  const { checked, passed, items, error } = verification;
+  const { checked, passed, items, missingFields = [], error } = verification;
   const broken = items.filter((item) =>
     item.problems.some((problem) => problem.severity === 'problem'),
   ).length;
   if (items.length === 0 && !error) {
     return (
-      <p className="mt-2 flex items-center gap-1.5 text-xs text-quanta-turtle">
-        <Icon name="check" className="h-3.5 w-3.5" />
-        Checked {plural(checked, 'item')} on the destination: all arrived as
-        they left.
-      </p>
+      <div className="mt-2">
+        <p className="flex items-center gap-1.5 text-xs text-quanta-turtle">
+          <Icon name="check" className="h-3.5 w-3.5" />
+          Checked {plural(checked, 'item')} on the destination: all arrived as
+          they left.
+        </p>
+        {missingFields.length > 0 && (
+          <MissingFieldsList missing={missingFields} />
+        )}
+      </div>
     );
   }
   return (
@@ -1106,6 +1131,9 @@ function VerificationSummary({
             : `Checked ${plural(checked, 'item')} on the destination.`}
         </span>
         {error && <p className="mt-1 text-xs">The check stopped: {error}</p>}
+        {missingFields.length > 0 && (
+          <MissingFieldsList missing={missingFields} />
+        )}
         {items.length > 0 && (
           <ul
             aria-label="Verification findings"
