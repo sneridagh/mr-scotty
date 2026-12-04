@@ -1379,7 +1379,7 @@ async function readDestinationTypes(
 }
 
 /** The field names of a type's schema, or undefined when it can't be read. */
-async function readTypeFields(
+export async function readTypeFields(
   rootUrl: URL,
   type: string,
   auth: EndpointAuth,

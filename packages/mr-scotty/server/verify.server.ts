@@ -2,6 +2,7 @@ import {
   apiUrlAtRoot,
   hasValue,
   isRecord,
+  readTypeFields,
   requestJson,
   TransferError,
   type EndpointAuth,
@@ -54,8 +55,21 @@ export interface Verification {
   passed: number;
   /** Items with at least one problem or warning, in plan order. */
   items: VerifiedItem[];
+  /**
+   * Fields with a value that the destination's type has no field for, once
+   * per type for the whole run instead of on every item.
+   */
+  missingFields?: MissingFields[];
   /** Set when the check itself could not run to the end. */
   error?: string;
+}
+
+export interface MissingFields {
+  /** The destination type. */
+  type: string;
+  fields: string[];
+  /** How many checked items had a value for one of them. */
+  items: number;
 }
 
 const ANONYMOUS: EndpointAuth = { type: 'anonymous' };
@@ -158,9 +172,11 @@ async function verifyItem(
     destinationAuth: EndpointAuth;
     sourcePrefix?: string;
     droppedByType: Map<string, Set<string>>;
+    /** The destination's fields by type, where its schema could be read. */
+    fieldsByType: Map<string, Set<string> | undefined>;
     fetchImpl: Fetch;
   },
-): Promise<VerificationProblem[]> {
+): Promise<{ problems: VerificationProblem[]; missingFields: string[] }> {
   const { destinationRoot, destinationAuth, fetchImpl } = context;
   const problems: VerificationProblem[] = [];
   const destinationApiUrl = apiUrlAtRoot(
@@ -170,13 +186,16 @@ async function verifyItem(
 
   const stored = await read(destinationApiUrl, destinationAuth, fetchImpl);
   if (!stored.content) {
-    return [
-      {
-        code: 'missing',
-        severity: 'problem',
-        message: `The destination answers ${stored.status ?? 'an error'} for it.`,
-      },
-    ];
+    return {
+      problems: [
+        {
+          code: 'missing',
+          severity: 'problem',
+          message: `The destination answers ${stored.status ?? 'an error'} for it.`,
+        },
+      ],
+      missingFields: [],
+    };
   }
   const content = stored.content;
 
@@ -256,8 +275,9 @@ async function verifyItem(
   }
 
   // Fields with a value that arrived empty, such as a relation the
-  // destination could not resolve. Fields the chosen type lacks are known
-  // already from the plan.
+  // destination could not resolve. Fields the mapped type lacks are known
+  // already from the plan; other fields the type lacks are reported once for
+  // the run.
   const known = context.droppedByType.get(
     operation.sourceType ?? operation.type,
   );
@@ -274,16 +294,21 @@ async function verifyItem(
         !hasValue(content[field]),
     )
     .map(([field]) => field);
-  if (empty.length > 0) {
+  const typeFields = context.fieldsByType.get(operation.type);
+  const missingFields = typeFields
+    ? empty.filter((field) => !typeFields.has(field))
+    : [];
+  const notStored = empty.filter((field) => !missingFields.includes(field));
+  if (notStored.length > 0) {
     problems.push({
       code: 'field_not_stored',
       severity: 'warning',
-      message: `Arrived empty: ${listFields(empty)}.`,
-      fields: empty,
+      message: `Arrived empty: ${listFields(notStored)}.`,
+      fields: notStored,
     });
   }
 
-  return problems;
+  return { problems, missingFields };
 }
 
 /**
@@ -321,7 +346,21 @@ export async function verifyTransfer(
     ]),
   );
 
+  // Each written type's fields, read once.
+  const fieldsByType = new Map<string, Set<string> | undefined>();
+  for (const type of new Set(operations.map((operation) => operation.type))) {
+    if (signal?.aborted) break;
+    fieldsByType.set(
+      type,
+      await readTypeFields(destinationRoot, type, destinationAuth, fetchImpl),
+    );
+  }
+
   const results: VerifiedItem[] = new Array(operations.length);
+  const missingByType = new Map<
+    string,
+    { fields: Set<string>; items: number }
+  >();
   let next = 0;
   let error: string | undefined;
   const worker = async () => {
@@ -330,19 +369,30 @@ export async function verifyTransfer(
       next += 1;
       const operation = operations[index];
       try {
+        const { problems, missingFields } = await verifyItem(operation, {
+          plan,
+          sourceRoot,
+          destinationRoot,
+          destinationAuth,
+          sourcePrefix,
+          droppedByType,
+          fieldsByType,
+          fetchImpl,
+        });
         results[index] = {
           destinationUrl: operation.destinationUrl,
           title: operation.title,
-          problems: await verifyItem(operation, {
-            plan,
-            sourceRoot,
-            destinationRoot,
-            destinationAuth,
-            sourcePrefix,
-            droppedByType,
-            fetchImpl,
-          }),
+          problems,
         };
+        if (missingFields.length > 0) {
+          const missing = missingByType.get(operation.type) ?? {
+            fields: new Set<string>(),
+            items: 0,
+          };
+          missingFields.forEach((field) => missing.fields.add(field));
+          missing.items += 1;
+          missingByType.set(operation.type, missing);
+        }
       } catch (caught) {
         error = caught instanceof Error ? caught.message : String(caught);
       }
@@ -356,6 +406,15 @@ export async function verifyTransfer(
     checked: checked.length,
     passed: checked.filter((item) => item.problems.length === 0).length,
     items: checked.filter((item) => item.problems.length > 0),
+    ...(missingByType.size > 0
+      ? {
+          missingFields: [...missingByType].map(([type, missing]) => ({
+            type,
+            fields: [...missing.fields].sort(),
+            items: missing.items,
+          })),
+        }
+      : {}),
     ...(error ? { error } : {}),
   };
 }
