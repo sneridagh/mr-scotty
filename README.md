@@ -1,6 +1,6 @@
 # Mr. Scotty (mr-scotty)
 
-Mr.Scotty takes care of beaming up and down Plone content.
+Mr. Scotty takes care of beaming Plone content up and down.
 
 [![npm](https://img.shields.io/npm/v/mr-scotty)](https://www.npmjs.com/package/mr-scotty)
 [![Code analysis checks](https://github.com/sneridagh/mr-scotty/actions/workflows/code.yml/badge.svg)](https://github.com/sneridagh/mr-scotty/actions/workflows/code.yml)
@@ -20,10 +20,12 @@ The transfer runs on the Aurora server, with live progress, and can be cancelled
 - Preflight conflict detection and automatic structural parent creation.
 - Conflict policies for content that already exists: fail, skip, update in place, keep both under a new id, or replace.
 - Inline image/file fields and internal image-block dependencies are transferred with their content.
+- Links to pages beamed in the same run are rewritten to their new place on the destination.
 - Content types the destination lacks are flagged before anything is written, and can be beamed as another type or skipped.
 - Page bodies can be converted to Aurora's document model (Plate) on the way.
 - Transfers run as background jobs with live progress in the Activity tab, and can be cancelled.
-- After a run, every written item is read back from the destination and checked: visible to the same people as on the source, the same UID, files of the same size, no URLs left that point at the source site, and no field that arrived empty.
+- After a run, every written item is read back from the destination and checked: visible to the same people as on the source, the same UID, files of the same size, no URLs left that point at the source site, and no field that arrived empty. Fields the destination's type doesn't have are named once per run.
+- Works with servers that serve the REST API without `++api++`, such as Nick.
 - Anonymous, bearer token, or username and password connections. Bearer tokens work for people who log in through Google, GitHub or another provider, and are renewed during long transfers.
 
 See the [architecture and current transfer contract](docs/architecture.md).
@@ -31,7 +33,7 @@ See the [architecture and current transfer contract](docs/architecture.md).
 ## Requirements
 
 - A Plone Aurora project.
-- Plone 6 backends with `plone.restapi`, for the source and the destination.
+- Servers that implement the `plone.restapi` contract, for the source and the destination: Plone 6 with `plone.restapi`, or Nick.
 - A user with the Manager role on the Aurora site: the control panel is only open to Managers.
 
 ## Installation
@@ -242,4 +244,6 @@ The project is licensed under the MIT license.
 
 ## Credits and Acknowledgements 🙏
 
-Crafted with care by **Generated using [Cookieplone (2.0.0)](https://github.com/plone/cookieplone) and [cookieplone-templates (5e54eda)](https://github.com/plone/cookieplone-templates/commit/5e54eda4ccc3a9500fc8469c931710ac97b3787a) on 2026-12-04 11:19:19.078978**. A special thanks to all contributors and supporters!
+Crafted with care by Victor Fernandez de Alba.
+Generated using [Cookieplone (2.0.0)](https://github.com/plone/cookieplone) and [cookieplone-templates (5e54eda)](https://github.com/plone/cookieplone-templates/commit/5e54eda4ccc3a9500fc8469c931710ac97b3787a).
+A special thanks to all contributors and supporters!

@@ -1,1 +1,0 @@
-Regenerate the repository from the Plone Aurora 1.0.0-alpha.33 add-on scaffold: install the released Plone Aurora packages from npm instead of a `core/` checkout. @sneridagh
