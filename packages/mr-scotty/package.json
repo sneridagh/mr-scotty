@@ -18,6 +18,7 @@
     "public",
     "README.md",
     "CHANGELOG.md",
+    "LICENSE",
     "!**/*.test.ts",
     "!**/*.test.tsx"
   ],
