@@ -1,8 +1,23 @@
 /*
-  Mr. Scotty CMS UI styles.
-
-  The presence of this file makes @plone/registry add an `@source` for this
-  add-on to the generated CMS UI Tailwind entry, so the Tailwind utility
-  classes used in the add-on's routes are scanned and generated. Add-on-specific
-  CSS can also live here.
-*/
+ * CMSUI styles of mr-scotty.
+ *
+ * The styles loader of @plone/registry imports this file in the CMSUI only.
+ * Use it for the add-on's own CMSUI components, such as control panels,
+ * widgets or toolbar buttons. The content that editors edit is styled in
+ * `content.css`, and its token values are set in `tokens.css`.
+ *
+ * Rules:
+ * - The loader imports this file without a layer, so declare one: put your
+ *   rules in `@layer custom`, the highest layer.
+ * - The CMSUI keeps its own look: don't set the theme's token values here.
+ *
+ * See README.md in this folder for the documentation.
+ *
+ * Example:
+ *
+ * @layer custom {
+ *   :where(.my-addon-controlpanel) {
+ *     max-width: 60rem;
+ *   }
+ * }
+ */

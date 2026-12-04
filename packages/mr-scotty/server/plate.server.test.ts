@@ -16,32 +16,39 @@ function registerAuroraLikeUtilities() {
   config.registerUtility({
     name: 'title',
     type: 'somersaultBlockMigration',
-    method: ({ block, content }: Args) =>
-      block?.['@type'] === 'title'
+    method: (args: unknown) => {
+      const { block, content } = args as Args;
+      return block?.['@type'] === 'title'
         ? [{ type: 'title', children: [{ text: String(content?.title) }] }]
-        : [],
+        : [];
+    },
   });
   config.registerUtility({
     name: 'value',
     type: 'somersaultBlockMigration',
-    method: ({ block }: Args) =>
-      Array.isArray(block?.value) ? block.value : [],
+    method: (args: unknown) => {
+      const { block } = args as Args;
+      return Array.isArray(block?.value) ? block.value : [];
+    },
   });
   config.registerUtility({
     name: 'image',
     type: 'somersaultBlockMigration',
-    method: ({ block }: Args) =>
-      block?.['@type'] === 'image'
+    method: (args: unknown) => {
+      const { block } = args as Args;
+      return block?.['@type'] === 'image'
         ? [{ ...block, type: 'ploneBlock', children: [{ text: '' }] }]
-        : [],
+        : [];
+    },
   });
   config.registerUtility({
     name: 'links',
     type: 'somersaultMigration',
-    method: ({ value }: Args) =>
-      (value ?? []).map((node) =>
+    // Plate's `Value` is stricter than these plain nodes.
+    method: (args: unknown) =>
+      ((args as Args).value ?? []).map((node) =>
         node.type === 'link' ? { ...node, type: 'a' } : node,
-      ),
+      ) as never,
   });
 }
 
