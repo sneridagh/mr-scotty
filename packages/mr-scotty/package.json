@@ -6,6 +6,7 @@
   "files": [
     "index.ts",
     "types.d.ts",
+    "pluggable.d.ts",
     "tsconfig.json",
     "components",
     "config",
@@ -42,18 +43,18 @@
     "access": "public"
   },
   "scripts": {
-    "i18n": "rm -rf build/messages && if command -v i18n >/dev/null 2>&1; then NODE_ENV=production i18n --addon; else echo 'Skipping i18n extraction: the @plone/scripts i18n binary is not provided by Aurora main yet.'; fi",
+    "i18n": "rm -rf build/messages && NODE_ENV=production i18n --addon",
     "dry-release": "release-it --dry-run",
     "release": "release-it",
     "release-major-alpha": "release-it major --preRelease=alpha",
     "release-alpha": "release-it --preRelease=alpha"
   },
   "dependencies": {
-    "@plone/icons": "workspace:*",
-    "@plone/layout": "workspace:*",
-    "@plone/quanta": "workspace:*",
-    "@plone/react-router": "workspace:*",
-    "@plone/registry": "workspace:*",
+    "@plone/icons": "catalog:",
+    "@plone/layout": "catalog:",
+    "@plone/quanta": "catalog:",
+    "@plone/react-router": "catalog:",
+    "@plone/registry": "catalog:",
     "react-aria-components": "catalog:",
     "react-i18next": "catalog:",
     "react-router": "catalog:",
@@ -65,14 +66,11 @@
     "react-dom": "catalog:"
   },
   "devDependencies": {
-    "@axe-core/playwright": "^4.12.1",
-    "@playwright/test": "^1.60.0",
-    "@plone/scripts": "workspace:*",
-    "@plone/types": "workspace:*",
+    "@plone/scripts": "catalog:",
+    "@plone/types": "catalog:",
     "@types/react": "catalog:",
     "@types/react-dom": "catalog:",
-    "playwright": "^1.60.0",
-    "release-it": "^19.0.5",
+    "release-it": "catalog:",
     "typescript": "catalog:",
     "vitest": "catalog:"
   }

@@ -1,4 +1,4 @@
-# Mr.Scotty (mr-scotty)
+# Mr. Scotty (mr-scotty)
 
 Mr.Scotty takes care of beaming up and down Plone content.
 
@@ -71,7 +71,11 @@ A restart loses running jobs and the Activity history, and with several server p
 
 ## Development
 
-The add-on is developed in isolation, in a pnpm workspace that checks out Plone Aurora with `mrs-developer`.
+This repository is a Plone Aurora app that installs the add-on from `packages/mr-scotty`.
+It's a standard React Router app: `app/`, `react-router.config.ts` and `vite.config.ts` come with `@plone/aurora`, from npm.
+The add-on and the app take their dependency versions from the pnpm catalog of `@plone/aurora`, with `catalog:`.
+The version of `@plone/aurora` is in the `configDependencies` of `pnpm-workspace.yaml`, and `.pnpmfile.cjs` loads its catalog.
+To upgrade Plone Aurora, run `pnpm add --config @plone/aurora@<version>`, then `make install`.
 
 
 ### Pre-requisites
@@ -96,8 +100,9 @@ Run `make help` to list the available commands.
 ```text
 help                             Show this help
 install                          Installs the add-on in a development environment
-start                            Starts Volto, allowing reloading of the add-on during development
+start                            Starts Plone Aurora in development mode, reloading the add-on on changes
 build                            Build a production bundle for distribution of the project with the add-on
+typecheck                        Check the types of the app and the add-on
 i18n                             Sync i18n
 ci-i18n                          Check if i18n is not synced
 format                           Format codebase
@@ -107,12 +112,12 @@ release-dry-run                  Dry-run the release of the add-on on npmjs.org
 test                             Run unit tests
 ci-test                          Run unit tests in CI
 backend-docker-start             Starts a Docker-based backend for development
-storybook-start                  Start Storybook server on port 6006
-storybook-build                  Build Storybook
 acceptance-frontend-dev-start    Start acceptance frontend in development mode
 acceptance-frontend-prod-start   Start acceptance frontend in production mode
 acceptance-backend-start         Start backend acceptance server
 ci-acceptance-backend-start      Start backend acceptance server in headless mode for CI
+acceptance-source-backend-start  Start the source backend acceptance server
+ci-acceptance-source-backend-start Start the source backend acceptance server in headless mode for CI
 install-acceptance               Install the Playwright browsers used by the acceptance tests
 acceptance-test                  Start the acceptance tests in interactive (UI) mode
 ci-acceptance-test               Run the acceptance tests in headless mode for CI
@@ -138,6 +143,35 @@ In a separate terminal session, start the frontend.
 
 ```shell
 make start
+```
+
+### Develop against an unreleased Plone Aurora
+
+The app installs the released Plone Aurora packages from npm.
+To develop against a branch of Plone Aurora that isn't released yet, check it out in `core/`.
+
+```shell
+make core
+```
+
+It clones the `main` branch of Plone Aurora in `core/`, links every `@plone/*` package to the one in `core/packages`, and builds them.
+Choose another branch, or your fork, with `CORE_BRANCH` and `CORE_REPOSITORY`.
+
+```shell
+make core CORE_BRANCH=my-feature CORE_REPOSITORY=git@github.com:me/aurora.git
+```
+
+`make start` then uses the source of the checkout, and reloads when you change it.
+After you pull changes in `core/`, run `make install build-core`.
+
+`pnpm-lock.yaml` doesn't change while `core/` exists, so you can't commit the checkout's versions by mistake.
+`.pnpmfile.cjs` does the linking, and only when `core/` exists.
+CI and the Docker image use the released packages: a frozen install refuses the checkout, and `.dockerignore` leaves it out.
+
+To use the released packages again, remove the checkout.
+
+```shell
+make remove-core
 ```
 
 ### Lint code
@@ -182,13 +216,20 @@ In the first session, start the frontend in development mode.
 make acceptance-frontend-dev-start
 ```
 
-In the second session, start the backend acceptance server.
+The tests beam content between two sites, so they need two backends.
+In the second session, start the destination backend acceptance server, on port 55001.
 
 ```shell
 make acceptance-backend-start
 ```
 
-In the third session, start the acceptance test runner (Playwright UI).
+In the third session, start the source backend acceptance server, on port 55002.
+
+```shell
+make acceptance-source-backend-start
+```
+
+In the fourth session, start the acceptance test runner (Playwright UI).
 
 ```shell
 make acceptance-test
@@ -200,4 +241,4 @@ The project is licensed under the MIT license.
 
 ## Credits and Acknowledgements 🙏
 
-Crafted with care by **Generated using [Cookieplone (2.0.0)](https://github.com/plone/cookieplone) and [cookieplone-templates (98096de)](https://github.com/plone/cookieplone-templates/commit/98096dea66c9131d77568d02e43e42eb7bf90eb8) on 2026-09-18 17:24:38.656235**. A special thanks to all contributors and supporters!
+Crafted with care by **Generated using [Cookieplone (2.0.0)](https://github.com/plone/cookieplone) and [cookieplone-templates (5e54eda)](https://github.com/plone/cookieplone-templates/commit/5e54eda4ccc3a9500fc8469c931710ac97b3787a) on 2026-12-04 11:19:19.078978**. A special thanks to all contributors and supporters!
