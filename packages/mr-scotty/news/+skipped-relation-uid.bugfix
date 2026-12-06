@@ -1,0 +1,1 @@
+Keep the UUID in relations to items that are already on the destination, such as images skipped under "Skip existing content". Without it, Nick refused the referencing page with a 500. @sneridagh

@@ -1164,19 +1164,28 @@ function rewriteImageReferences(
     const uid = style.uidByDestinationUrl.get(destinationUrl);
     let summary: unknown = rewritten;
     for (const segment of fieldPath) {
-      summary = isRecord(summary) ? summary[String(segment)] : undefined;
+      summary = Array.isArray(summary)
+        ? summary[Number(segment)]
+        : isRecord(summary)
+          ? summary[String(segment)]
+          : undefined;
     }
     const title =
       isRecord(summary) && typeof summary.title === 'string'
         ? summary.title
         : undefined;
-    setPath(rewritten, fieldPath, [
-      {
-        '@id': path,
-        ...(uid ? { UID: dashedUuid(uid) } : {}),
-        ...(title === undefined ? {} : { title }),
-      },
-    ]);
+    const written = {
+      '@id': path,
+      ...(uid ? { UID: dashedUuid(uid) } : {}),
+      ...(title === undefined ? {} : { title }),
+    };
+    // Plone gives a relation as one summary, Nick as a list of them: an
+    // entry of a list is replaced in it.
+    setPath(
+      rewritten,
+      fieldPath,
+      typeof fieldPath.at(-1) === 'number' ? written : [written],
+    );
   }
   return rewritten;
 }
@@ -1714,6 +1723,11 @@ export async function createTransferPlan(
     status: TransferOperation['status'];
     renamedFrom?: string;
     newUid: boolean;
+    /**
+     * The UUID of the item already at the destination path, for an item
+     * that is left there (`skip`, `reuse`) or patched in place (`update`).
+     */
+    existingUid?: string;
     /** The type it is written as. */
     targetType: string;
     /** The type a structural parent is created as, when not a Document. */
@@ -1759,6 +1773,7 @@ export async function createTransferPlan(
         root: true,
       });
       const destinationType = destination.content['@type'];
+      const destinationUid = destination.content.UID;
       destinationBySourceUrl.set(
         node.sourceUrl.toString(),
         destinationUrl.toString(),
@@ -1771,6 +1786,9 @@ export async function createTransferPlan(
         status:
           destinationIsRoot && conflictPolicy !== 'skip' ? 'update' : 'reuse',
         newUid: false,
+        ...(typeof destinationUid === 'string' && destinationUid
+          ? { existingUid: destinationUid }
+          : {}),
         targetType:
           typeof destinationType === 'string' && destinationType
             ? destinationType
@@ -1975,6 +1993,11 @@ export async function createTransferPlan(
       status,
       renamedFrom,
       newUid,
+      ...((status === 'skip' || status === 'reuse' || status === 'update') &&
+      typeof existing?.UID === 'string' &&
+      existing.UID
+        ? { existingUid: existing.UID }
+        : {}),
       targetType,
       ...(placeholderType ? { placeholderType } : {}),
       ...(missingType ? { missingType } : {}),
@@ -1986,19 +2009,23 @@ export async function createTransferPlan(
   const referenceStyle: ReferenceStyle = {
     plain: servesApiDirectly(destination.rootUrl),
     rootUrl: destination.rootUrl,
+    // Relations need the UUID of the item that is at the destination after
+    // the run (Nick fails on a relation without one): the existing item's
+    // for one that is left or updated in place, the source UUID for one that
+    // is written with it. Items written under a new UUID, and items skipped
+    // for their type, which are not there, have none.
     uidByDestinationUrl: new Map(
-      planned.flatMap((item) => {
-        if (item.node.segments.length === 0) {
-          // The destination root keeps its own UUID.
-          const uid = destination.content.UID;
-          return typeof uid === 'string' && uid
-            ? [[item.destinationItemUrl.toString(), uid] as [string, string]]
-            : [];
-        }
-        return item.status === 'skip' ||
-          (item.newUid && item.status !== 'reuse')
-          ? []
-          : [[item.destinationItemUrl.toString(), item.identity.uid]];
+      planned.flatMap((item): Array<[string, string]> => {
+        const uid = item.skipReason
+          ? undefined
+          : item.status === 'skip' ||
+              item.status === 'reuse' ||
+              item.status === 'update'
+            ? item.existingUid
+            : item.newUid
+              ? undefined
+              : item.identity.uid;
+        return uid ? [[item.destinationItemUrl.toString(), uid]] : [];
       }),
     ),
   };

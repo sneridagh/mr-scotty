@@ -2383,4 +2383,121 @@ describe('whole-site transfers', () => {
       ),
     ).rejects.toMatchObject({ code: 'too_many_items', status: 413 });
   });
+
+  describe('relations to items left on the destination', () => {
+    const at = (path: string) => `https://site.example${path}`;
+    const sourceImageUid = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+    const destinationImageUid = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+    const source: Site = {
+      '/': {
+        '@id': at('/'),
+        '@type': 'Plone Site',
+        UID: 'site-uid',
+        id: 'Plone',
+        title: 'My blog',
+        is_folderish: true,
+      },
+      '/blog': {
+        '@id': at('/blog'),
+        '@type': 'Folder',
+        UID: 'blog-uid',
+        id: 'blog',
+        title: 'Blog',
+        is_folderish: true,
+        items: [{ '@id': at('/blog/img') }, { '@id': at('/blog/post') }],
+        items_total: 2,
+      },
+      '/blog/img': {
+        '@id': at('/blog/img'),
+        '@type': 'Image',
+        UID: sourceImageUid,
+        id: 'img',
+        title: 'Img',
+        is_folderish: false,
+      },
+      '/blog/post': {
+        '@id': at('/blog/post'),
+        '@type': 'Document',
+        UID: 'post-uid',
+        id: 'post',
+        title: 'Post',
+        is_folderish: false,
+        // As Plone gives it: one summary.
+        preview_image_link: {
+          '@id': at('/blog/img'),
+          UID: sourceImageUid,
+          title: 'Img',
+        },
+        blocks: { img: { '@type': 'image', url: at('/blog/img') } },
+        blocks_layout: { items: ['img'] },
+      },
+    };
+    // A first run wrote the folder and the image; the image holds another
+    // UUID on the destination.
+    const destination: Site = {
+      ...nickRoot,
+      '/blog': {
+        '@id': 'https://nick.example/blog',
+        '@type': 'Folder',
+        UID: 'blog-uid',
+        id: 'blog',
+        title: 'Blog',
+        is_folderish: true,
+      },
+      '/blog/img': {
+        '@id': 'https://nick.example/blog/img',
+        '@type': 'Image',
+        UID: destinationImageUid,
+        id: 'img',
+        title: 'Img',
+        is_folderish: false,
+      },
+    };
+
+    test.each([
+      ['one summary, as from Plone', false],
+      ['a list of summaries, as from Nick', true],
+    ])('keep the UUID of a skipped item: %s', async (_shape, asList) => {
+      const relation = source['/blog/post'].preview_image_link;
+      const post = {
+        ...source['/blog/post'],
+        preview_image_link: asList ? [relation] : relation,
+      };
+      const plan = await createTransferPlan(
+        {
+          ...wholeSite('https://site.example/blog', 'https://nick.example/'),
+          conflictPolicy: 'skip',
+        },
+        siteFetch({
+          source: { ...source, '/blog/post': post },
+          sourceRoot: 'https://site.example/',
+          destination,
+          destinationRoot: 'https://nick.example/',
+          plain: true,
+          types: ['Site', 'Document', 'Folder', 'Image'],
+        }) as typeof fetch,
+      );
+
+      expect(
+        plan.operations.map(({ destinationUrl, status }) => [
+          destinationUrl,
+          status,
+        ]),
+      ).toEqual([
+        ['https://nick.example/blog', 'skip'],
+        ['https://nick.example/blog/img', 'skip'],
+        ['https://nick.example/blog/post', 'create'],
+      ]);
+      expect(plan.operations[2].payload).toMatchObject({
+        preview_image_link: [
+          {
+            '@id': '/blog/img',
+            UID: 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb',
+            title: 'Img',
+          },
+        ],
+        blocks: { img: { url: '/blog/img' } },
+      });
+    });
+  });
 });
