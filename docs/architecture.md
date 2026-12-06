@@ -16,6 +16,7 @@ The browser only starts jobs and observes their state.
 - Image blocks and image relations are scanned for internal references.
   Referenced content is planned as a dependency and block or relation URLs are rewritten to the destination.
   On a server without `++api++`, such as Nick, a relation is written as a path with the UUID of the item that is there after the run: the existing item's when it is skipped, reused, or updated in place.
+  A referenced item skipped for its type is looked for at its destination path: references point to what is there. When nothing is, a relation to it is left out of the payload (neither Plone nor Nick accepts one that does not resolve), and image-block URLs and text links to it keep pointing at the source, where verification lists them.
 - Links to items beamed in the same run are rewritten to their destination wherever they appear: text blocks, teasers, link fields, and rich text.
   A link below an item, such as `/doc/@@download/file` or `/doc#part`, follows it.
   Links to items that are not beamed are left as they are, and verification lists them.

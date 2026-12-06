@@ -1110,6 +1110,21 @@ function setPath(value: unknown, path: PathSegment[], replacement: unknown) {
   }
 }
 
+function deletePath(value: unknown, path: PathSegment[]) {
+  let current: unknown = value;
+  for (const segment of path.slice(0, -1)) {
+    if (isRecord(current)) {
+      current = current[String(segment)];
+    } else if (Array.isArray(current) && typeof segment === 'number') {
+      current = current[segment];
+    } else {
+      return;
+    }
+  }
+  const last = path.at(-1);
+  if (last !== undefined && isRecord(current)) delete current[String(last)];
+}
+
 /** Plone's 32-character UID as the dashed UUID Nick stores. */
 function dashedUuid(uid: string): string {
   return /^[0-9a-f]{32}$/i.test(uid)
@@ -1143,9 +1158,29 @@ function rewriteImageReferences(
   references: ImageReference[],
   destinationBySourceUrl: Map<string, string>,
   style?: ReferenceStyle,
+  /** Source URLs of referenced items that will not be on the destination. */
+  absent: Set<string> = new Set(),
 ): Record<string, unknown> {
   const rewritten = cloneJson(payload);
   for (const reference of references) {
+    if (absent.has(reference.sourceUrl.toString())) {
+      // The item is skipped for its type and nothing is at its path. A
+      // relation to it cannot resolve, and Plone and Nick both refuse one
+      // that does not: the field is left out. A URL, as in an image block,
+      // keeps pointing at the source.
+      if (reference.kind === 'relation') {
+        // The relation field: the summary the `@id` is in, or the list
+        // that summary is in (Nick's shape).
+        const summaryPath = reference.path.slice(0, -1);
+        deletePath(
+          rewritten,
+          typeof summaryPath.at(-1) === 'number'
+            ? summaryPath.slice(0, -1)
+            : summaryPath,
+        );
+      }
+      continue;
+    }
     const destinationUrl = destinationBySourceUrl.get(
       reference.sourceUrl.toString(),
     );
@@ -1206,6 +1241,8 @@ function rewriteTextLinks(
   sourceRootUrl: URL,
   destinationBySourcePath: Map<string, string>,
   style: ReferenceStyle,
+  /** Site paths of items that will not be on the destination. */
+  absentPaths: Set<string> = new Set(),
 ): Record<string, unknown> {
   if (destinationBySourcePath.size === 0) return payload;
   const rootPath = canonicalizePathname(sourceRootUrl.pathname);
@@ -1223,6 +1260,8 @@ function rewriteTextLinks(
     const segments = canonicalizePathname(path).split('/').filter(Boolean);
     for (let length = segments.length; length > 0; length -= 1) {
       const key = `/${segments.slice(0, length).join('/')}`;
+      // Below an item that is not there: not below its beamed parent.
+      if (absentPaths.has(key)) return url;
       const destination = destinationBySourcePath.get(key);
       if (!destination) continue;
       const below = segments.slice(length).map((segment) => `/${segment}`);
@@ -1728,6 +1767,8 @@ export async function createTransferPlan(
      * that is left there (`skip`, `reuse`) or patched in place (`update`).
      */
     existingUid?: string;
+    /** For an item skipped for its type: something is at its path. */
+    existsSkipped?: boolean;
     /** The type it is written as. */
     targetType: string;
     /** The type a structural parent is created as, when not a Document. */
@@ -1876,6 +1917,16 @@ export async function createTransferPlan(
         node.sourceUrl.toString(),
         destinationItemUrl.toString(),
       );
+      // A referenced item that is skipped may still be at its path, from
+      // an earlier run: references then point to that one.
+      const existingSkipped = visitedReferences.has(node.sourceUrl.toString())
+        ? await contentExists(
+            destinationItemUrl,
+            destination.rootUrl,
+            input.destinationAuth,
+            fetchImpl,
+          )
+        : undefined;
       planned.push({
         node,
         identity,
@@ -1885,6 +1936,10 @@ export async function createTransferPlan(
         newUid: false,
         targetType,
         skipReason,
+        ...(existingSkipped ? { existsSkipped: true } : {}),
+        ...(typeof existingSkipped?.UID === 'string' && existingSkipped.UID
+          ? { existingUid: existingSkipped.UID }
+          : {}),
       });
       continue;
     }
@@ -2012,12 +2067,12 @@ export async function createTransferPlan(
     // Relations need the UUID of the item that is at the destination after
     // the run (Nick fails on a relation without one): the existing item's
     // for one that is left or updated in place, the source UUID for one that
-    // is written with it. Items written under a new UUID, and items skipped
-    // for their type, which are not there, have none.
+    // is written with it. Items written under a new UUID have none, and so
+    // do items skipped for their type, unless something is at their path.
     uidByDestinationUrl: new Map(
       planned.flatMap((item): Array<[string, string]> => {
         const uid = item.skipReason
-          ? undefined
+          ? item.existingUid
           : item.status === 'skip' ||
               item.status === 'reuse' ||
               item.status === 'update'
@@ -2029,11 +2084,23 @@ export async function createTransferPlan(
       }),
     ),
   };
-  // Text links follow every item that is on the destination after the run:
-  // not the ones skipped for their type.
+  // Items skipped for their type, with nothing at their path (or not
+  // looked for): links and references to them are left as they are.
+  const absent = planned.filter(
+    (item) => item.skipReason && !item.existsSkipped,
+  );
+  const absentReferences = new Set(
+    absent.map((item) => item.node.sourceUrl.toString()),
+  );
+  const absentPaths = new Set(
+    absent.map((item) =>
+      sitePathOf(item.node.sourceUrl.toString(), source.rootUrl),
+    ),
+  );
+  // Text links follow every item that is on the destination after the run.
   const destinationBySourcePath = new Map(
     planned.flatMap((item) =>
-      item.skipReason
+      absent.includes(item)
         ? []
         : [
             [
@@ -2066,12 +2133,14 @@ export async function createTransferPlan(
           source.rootUrl,
           destinationBySourcePath,
           referenceStyle,
+          absentPaths,
         );
         payload = rewriteImageReferences(
           payload,
           collectImageReferences(node.content, node.sourceUrl),
           destinationBySourceUrl,
           referenceStyle,
+          absentReferences,
         );
       }
       if (status === 'rename') {

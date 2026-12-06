@@ -2499,5 +2499,59 @@ describe('whole-site transfers', () => {
         blocks: { img: { url: '/blog/img' } },
       });
     });
+
+    describe('to items skipped for their type', () => {
+      const withoutImage = Object.fromEntries(
+        Object.entries(destination).filter(([path]) => path !== '/blog/img'),
+      );
+      const plan = (destinationSite: Site, plain: boolean) =>
+        createTransferPlan(
+          {
+            ...wholeSite('https://site.example/blog', 'https://nick.example/'),
+            typeMap: { Image: null },
+            conflictPolicy: 'skip',
+          },
+          siteFetch({
+            source,
+            sourceRoot: 'https://site.example/',
+            destination: destinationSite,
+            destinationRoot: 'https://nick.example/',
+            plain,
+            types: ['Site', 'Document', 'Folder', 'Image'],
+          }) as typeof fetch,
+        );
+
+      test.each([
+        ['Nick', true],
+        ['Plone', false],
+      ])(
+        'leave a relation out when nothing is there (%s)',
+        async (_server, plain) => {
+          const { operations } = await plan(withoutImage, plain);
+          const image = operations.find((op) => op.id === 'img');
+          expect(image).toMatchObject({ status: 'skip', skipReason: 'type' });
+          const payload = operations.find((op) => op.id === 'post')?.payload;
+          expect(payload).not.toHaveProperty('preview_image_link');
+          // An image block keeps pointing at the source.
+          expect(payload).toMatchObject({
+            blocks: { img: { url: at('/blog/img') } },
+          });
+        },
+      );
+
+      test('point a relation at the item already there', async () => {
+        const { operations } = await plan(destination, true);
+        const payload = operations.find((op) => op.id === 'post')?.payload;
+        expect(payload).toMatchObject({
+          preview_image_link: [
+            {
+              '@id': '/blog/img',
+              UID: 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb',
+            },
+          ],
+          blocks: { img: { url: '/blog/img' } },
+        });
+      });
+    });
   });
 });
