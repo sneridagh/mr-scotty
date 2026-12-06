@@ -2022,3 +2022,536 @@ describe('references and states on a server without ++api++', () => {
     expect(published).toContain('/blog/images/hero.png/@workflow/publish');
   });
 });
+
+describe('whole-site transfers', () => {
+  type Site = Record<string, Record<string, unknown>>;
+
+  /**
+   * A Plone source and a destination, both answering from content keyed by
+   * site path. `plain` destinations serve the API without `++api++`, as
+   * Nick does.
+   */
+  function siteFetch({
+    source,
+    sourceRoot: rootUrl,
+    destination,
+    destinationRoot: destinationRootUrl,
+    plain = false,
+    types,
+  }: {
+    source: Site;
+    sourceRoot: string;
+    destination: Site;
+    destinationRoot: string;
+    plain?: boolean;
+    types?: string[];
+  }) {
+    const sourceOrigin = new URL(rootUrl).origin;
+    const destinationOrigin = new URL(destinationRootUrl).origin;
+    const navroot = (root: string) => ({
+      '@components': { navroot: { navroot: { '@id': root } } },
+    });
+    return vi.fn(async (resource: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(resource));
+      const method = init?.method || 'GET';
+      const path = canonicalRequestPath(url).replace(/\/+$/, '') || '/';
+      if (url.origin === sourceOrigin) {
+        const content = source[path];
+        if (!content) return json({ error: { message: 'Not found' } }, 404);
+        return json({ ...content, ...navroot(rootUrl) });
+      }
+      if (url.origin !== destinationOrigin) {
+        throw new Error(`Unexpected request: ${method} ${url}`);
+      }
+      if (plain && url.pathname.includes('++api++')) {
+        return json({ error: { message: 'Not found' } }, 404);
+      }
+      if (method === 'POST') {
+        return json(
+          {
+            ...(JSON.parse(String(init?.body)) as Record<string, unknown>),
+            '@id': url.toString(),
+          },
+          201,
+        );
+      }
+      if (method === 'PATCH') return new Response(null, { status: 204 });
+      if (path.endsWith('/@search')) return json({ items: [], items_total: 0 });
+      if (path.endsWith('/@types')) {
+        if (!types) return json({ error: { message: 'Not found' } }, 404);
+        return json(
+          types.map((type) => ({
+            '@id': `${destinationRootUrl.replace(/\/$/, '')}/@types/${type}`,
+            title: type,
+          })),
+        );
+      }
+      const content = destination[path];
+      if (!content) return json({ error: { message: 'Not found' } }, 404);
+      return json({ ...content, ...navroot(destinationRootUrl) });
+    });
+  }
+
+  /** A small blog site below `root`, served from `prefix` (`''` or `/Plone`). */
+  function blogSite(root: string, prefix: string): Site {
+    const at = (path: string) => `${root.replace(/\/$/, '')}${path}`;
+    return {
+      [prefix || '/']: {
+        '@id': root,
+        '@type': 'Plone Site',
+        UID: 'site-uid',
+        id: 'Plone',
+        title: 'My blog',
+        is_folderish: true,
+        blocks: {
+          teaser: { '@type': 'teaser', href: [{ '@id': at('/blog/post') }] },
+          home: {
+            '@type': 'slate',
+            value: [
+              {
+                type: 'link',
+                data: { url: at('/') },
+                children: [{ text: 'Home' }],
+              },
+            ],
+          },
+        },
+        blocks_layout: { items: ['teaser', 'home'] },
+        items: [{ '@id': at('/blog') }, { '@id': at('/about') }],
+        items_total: 2,
+      },
+      [`${prefix}/blog`]: {
+        '@id': at('/blog'),
+        '@type': 'Folder',
+        UID: 'blog-uid',
+        id: 'blog',
+        title: 'Blog',
+        is_folderish: true,
+        review_state: 'published',
+        items: [{ '@id': at('/blog/post') }],
+        items_total: 1,
+      },
+      [`${prefix}/blog/post`]: {
+        '@id': at('/blog/post'),
+        '@type': 'Document',
+        UID: 'post-uid',
+        id: 'post',
+        title: 'Post',
+        is_folderish: false,
+      },
+      [`${prefix}/about`]: {
+        '@id': at('/about'),
+        '@type': 'Document',
+        UID: 'about-uid',
+        id: 'about',
+        title: 'About',
+        is_folderish: false,
+      },
+    };
+  }
+
+  const nickRoot = {
+    '/': {
+      '@id': 'https://nick.example',
+      '@type': 'Site',
+      UID: 'nick-root-uid',
+      id: '',
+      title: 'Nick',
+      is_folderish: true,
+    },
+  };
+
+  const wholeSite = (sourceUrl: string, destinationUrl: string) => ({
+    ...input,
+    sourceUrl,
+    destinationUrl,
+    includeChildren: true,
+  });
+
+  test('beams a root-mounted site to a Nick site root', async () => {
+    const fetchImpl = siteFetch({
+      source: blogSite('https://site.example/', ''),
+      sourceRoot: 'https://site.example/',
+      destination: nickRoot,
+      destinationRoot: 'https://nick.example/',
+      plain: true,
+      types: ['Site', 'Document', 'Folder'],
+    });
+    const plan = await createTransferPlan(
+      wholeSite('https://site.example/', 'https://nick.example/'),
+      fetchImpl as typeof fetch,
+    );
+
+    expect(plan.sourceRelativePath).toBe('/');
+    expect(plan.destinationPath).toBe('/');
+    expect(plan.typeIssues).toBeUndefined();
+    expect(
+      plan.operations.map(({ destinationUrl, status, type }) => [
+        destinationUrl,
+        status,
+        type,
+      ]),
+    ).toEqual([
+      ['https://nick.example/', 'update', 'Site'],
+      ['https://nick.example/blog', 'create', 'Folder'],
+      ['https://nick.example/about', 'create', 'Document'],
+      ['https://nick.example/blog/post', 'create', 'Document'],
+    ]);
+    const root = plan.operations[0];
+    expect(root.sourceType).toBeUndefined();
+    expect(root.payload).not.toHaveProperty('@type');
+    expect(root.payload).not.toHaveProperty('id');
+    expect(root.payload).not.toHaveProperty('UID');
+    expect(root.payload).toMatchObject({
+      title: 'My blog',
+      blocks: {
+        teaser: { href: [{ '@id': '/blog/post' }] },
+        home: { value: [{ data: { url: '/' } }] },
+      },
+    });
+
+    fetchImpl.mockClear();
+    const report = await executeTransferPlan(
+      plan,
+      input.destinationAuth,
+      fetchImpl as typeof fetch,
+    );
+    expect(report.failed).toBeFalsy();
+    expect(report.destinationUrl).toBe('https://nick.example/');
+    expect(report.updated.map((item) => item.destinationUrl)).toEqual([
+      'https://nick.example/',
+    ]);
+    expect(report.created).toHaveLength(3);
+    const writes = fetchImpl.mock.calls
+      .filter(([, init]) => ['POST', 'PATCH'].includes(init?.method ?? ''))
+      .filter(([resource]) => !String(resource).includes('@workflow'))
+      .map(([resource, init]) => [init?.method, String(resource)]);
+    expect(writes).toEqual([
+      ['PATCH', 'https://nick.example/'],
+      ['POST', 'https://nick.example/'],
+      ['POST', 'https://nick.example/'],
+      ['POST', 'https://nick.example/blog'],
+    ]);
+  });
+
+  const ploneDestination = {
+    '/Plone': {
+      '@id': 'https://new.example/Plone',
+      '@type': 'Plone Site',
+      UID: 'new-root-uid',
+      id: 'Plone',
+      title: 'New site',
+      is_folderish: true,
+    },
+    '/Plone/archive': {
+      '@id': 'https://new.example/Plone/archive',
+      '@type': 'Folder',
+      UID: 'archive-uid',
+      id: 'archive',
+      title: 'Archive',
+      is_folderish: true,
+    },
+  };
+
+  function mountedFetch() {
+    return siteFetch({
+      source: blogSite('https://old.example/Plone', '/Plone'),
+      sourceRoot: 'https://old.example/Plone',
+      destination: ploneDestination,
+      destinationRoot: 'https://new.example/Plone',
+    });
+  }
+
+  test('beams a /Plone-mounted site to a Plone site root', async () => {
+    const fetchImpl = mountedFetch();
+    const plan = await createTransferPlan(
+      wholeSite('https://old.example/Plone', 'https://new.example/Plone'),
+      fetchImpl as typeof fetch,
+    );
+    expect(plan.sourceRelativePath).toBe('/');
+    expect(
+      plan.operations.map(({ destinationUrl, status }) => [
+        destinationUrl,
+        status,
+      ]),
+    ).toEqual([
+      ['https://new.example/Plone', 'update'],
+      ['https://new.example/Plone/blog', 'create'],
+      ['https://new.example/Plone/about', 'create'],
+      ['https://new.example/Plone/blog/post', 'create'],
+    ]);
+    expect(plan.operations[0].payload).toMatchObject({
+      blocks: {
+        teaser: { href: [{ '@id': 'https://new.example/Plone/blog/post' }] },
+        home: { value: [{ data: { url: 'https://new.example/Plone' } }] },
+      },
+    });
+
+    fetchImpl.mockClear();
+    const report = await executeTransferPlan(
+      plan,
+      input.destinationAuth,
+      fetchImpl as typeof fetch,
+    );
+    expect(report.failed).toBeFalsy();
+    const patches = fetchImpl.mock.calls
+      .filter(([, init]) => init?.method === 'PATCH')
+      .map(([resource]) => String(resource));
+    expect(patches).toEqual(['https://new.example/Plone/++api++']);
+  });
+
+  test.each(['fail', 'update', 'rename', 'replace'] as const)(
+    'updates the destination root in place under "%s"',
+    async (conflictPolicy) => {
+      const plan = await createTransferPlan(
+        {
+          ...wholeSite(
+            'https://old.example/Plone/',
+            'https://new.example/Plone',
+          ),
+          conflictPolicy,
+        },
+        mountedFetch() as typeof fetch,
+      );
+      expect(plan.operations[0]).toMatchObject({
+        destinationUrl: 'https://new.example/Plone',
+        status: 'update',
+      });
+    },
+  );
+
+  test('leaves the destination root alone under "skip"', async () => {
+    const plan = await createTransferPlan(
+      {
+        ...wholeSite('https://old.example/Plone', 'https://new.example/Plone'),
+        conflictPolicy: 'skip',
+      },
+      mountedFetch() as typeof fetch,
+    );
+    expect(plan.operations[0]).toMatchObject({ status: 'reuse' });
+    expect(plan.operations[0].payload).toBeUndefined();
+    expect(plan.operations.slice(1).every((op) => op.status === 'create')).toBe(
+      true,
+    );
+  });
+
+  test('beams a site into a folder without overwriting the folder', async () => {
+    const plan = await createTransferPlan(
+      wholeSite(
+        'https://old.example/Plone',
+        'https://new.example/Plone/archive',
+      ),
+      mountedFetch() as typeof fetch,
+    );
+    expect(
+      plan.operations.map(({ destinationUrl, status }) => [
+        destinationUrl,
+        status,
+      ]),
+    ).toEqual([
+      ['https://new.example/Plone/archive', 'reuse'],
+      ['https://new.example/Plone/archive/blog', 'create'],
+      ['https://new.example/Plone/archive/about', 'create'],
+      ['https://new.example/Plone/archive/blog/post', 'create'],
+    ]);
+  });
+
+  test('beams only the root item unless asked for everything inside', async () => {
+    const plan = await createTransferPlan(
+      {
+        ...wholeSite('https://old.example/Plone', 'https://new.example/Plone'),
+        includeChildren: false,
+      },
+      mountedFetch() as typeof fetch,
+    );
+    expect(
+      plan.operations.map(({ id, kind, status }) => [id, kind, status]),
+    ).toEqual([['Plone', 'content', 'update']]);
+  });
+
+  test('counts the site root against the item limit', async () => {
+    await expect(
+      createTransferPlan(
+        {
+          ...wholeSite(
+            'https://old.example/Plone',
+            'https://new.example/Plone',
+          ),
+          maxItems: 3,
+        },
+        mountedFetch() as typeof fetch,
+      ),
+    ).rejects.toMatchObject({ code: 'too_many_items', status: 413 });
+  });
+
+  describe('relations to items left on the destination', () => {
+    const at = (path: string) => `https://site.example${path}`;
+    const sourceImageUid = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+    const destinationImageUid = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+    const source: Site = {
+      '/': {
+        '@id': at('/'),
+        '@type': 'Plone Site',
+        UID: 'site-uid',
+        id: 'Plone',
+        title: 'My blog',
+        is_folderish: true,
+      },
+      '/blog': {
+        '@id': at('/blog'),
+        '@type': 'Folder',
+        UID: 'blog-uid',
+        id: 'blog',
+        title: 'Blog',
+        is_folderish: true,
+        items: [{ '@id': at('/blog/img') }, { '@id': at('/blog/post') }],
+        items_total: 2,
+      },
+      '/blog/img': {
+        '@id': at('/blog/img'),
+        '@type': 'Image',
+        UID: sourceImageUid,
+        id: 'img',
+        title: 'Img',
+        is_folderish: false,
+      },
+      '/blog/post': {
+        '@id': at('/blog/post'),
+        '@type': 'Document',
+        UID: 'post-uid',
+        id: 'post',
+        title: 'Post',
+        is_folderish: false,
+        // As Plone gives it: one summary.
+        preview_image_link: {
+          '@id': at('/blog/img'),
+          UID: sourceImageUid,
+          title: 'Img',
+        },
+        blocks: { img: { '@type': 'image', url: at('/blog/img') } },
+        blocks_layout: { items: ['img'] },
+      },
+    };
+    // A first run wrote the folder and the image; the image holds another
+    // UUID on the destination.
+    const destination: Site = {
+      ...nickRoot,
+      '/blog': {
+        '@id': 'https://nick.example/blog',
+        '@type': 'Folder',
+        UID: 'blog-uid',
+        id: 'blog',
+        title: 'Blog',
+        is_folderish: true,
+      },
+      '/blog/img': {
+        '@id': 'https://nick.example/blog/img',
+        '@type': 'Image',
+        UID: destinationImageUid,
+        id: 'img',
+        title: 'Img',
+        is_folderish: false,
+      },
+    };
+
+    test.each([
+      ['one summary, as from Plone', false],
+      ['a list of summaries, as from Nick', true],
+    ])('keep the UUID of a skipped item: %s', async (_shape, asList) => {
+      const relation = source['/blog/post'].preview_image_link;
+      const post = {
+        ...source['/blog/post'],
+        preview_image_link: asList ? [relation] : relation,
+      };
+      const plan = await createTransferPlan(
+        {
+          ...wholeSite('https://site.example/blog', 'https://nick.example/'),
+          conflictPolicy: 'skip',
+        },
+        siteFetch({
+          source: { ...source, '/blog/post': post },
+          sourceRoot: 'https://site.example/',
+          destination,
+          destinationRoot: 'https://nick.example/',
+          plain: true,
+          types: ['Site', 'Document', 'Folder', 'Image'],
+        }) as typeof fetch,
+      );
+
+      expect(
+        plan.operations.map(({ destinationUrl, status }) => [
+          destinationUrl,
+          status,
+        ]),
+      ).toEqual([
+        ['https://nick.example/blog', 'skip'],
+        ['https://nick.example/blog/img', 'skip'],
+        ['https://nick.example/blog/post', 'create'],
+      ]);
+      expect(plan.operations[2].payload).toMatchObject({
+        preview_image_link: [
+          {
+            '@id': '/blog/img',
+            UID: 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb',
+            title: 'Img',
+          },
+        ],
+        blocks: { img: { url: '/blog/img' } },
+      });
+    });
+
+    describe('to items skipped for their type', () => {
+      const withoutImage = Object.fromEntries(
+        Object.entries(destination).filter(([path]) => path !== '/blog/img'),
+      );
+      const plan = (destinationSite: Site, plain: boolean) =>
+        createTransferPlan(
+          {
+            ...wholeSite('https://site.example/blog', 'https://nick.example/'),
+            typeMap: { Image: null },
+            conflictPolicy: 'skip',
+          },
+          siteFetch({
+            source,
+            sourceRoot: 'https://site.example/',
+            destination: destinationSite,
+            destinationRoot: 'https://nick.example/',
+            plain,
+            types: ['Site', 'Document', 'Folder', 'Image'],
+          }) as typeof fetch,
+        );
+
+      test.each([
+        ['Nick', true],
+        ['Plone', false],
+      ])(
+        'leave a relation out when nothing is there (%s)',
+        async (_server, plain) => {
+          const { operations } = await plan(withoutImage, plain);
+          const image = operations.find((op) => op.id === 'img');
+          expect(image).toMatchObject({ status: 'skip', skipReason: 'type' });
+          const payload = operations.find((op) => op.id === 'post')?.payload;
+          expect(payload).not.toHaveProperty('preview_image_link');
+          // An image block keeps pointing at the source.
+          expect(payload).toMatchObject({
+            blocks: { img: { url: at('/blog/img') } },
+          });
+        },
+      );
+
+      test('point a relation at the item already there', async () => {
+        const { operations } = await plan(destination, true);
+        const payload = operations.find((op) => op.id === 'post')?.payload;
+        expect(payload).toMatchObject({
+          preview_image_link: [
+            {
+              '@id': '/blog/img',
+              UID: 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb',
+            },
+          ],
+          blocks: { img: { url: '/blog/img' } },
+        });
+      });
+    });
+  });
+});

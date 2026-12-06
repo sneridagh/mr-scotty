@@ -15,6 +15,8 @@ The browser only starts jobs and observes their state.
 - Inline image, preview-image, and file fields are downloaded from the source and uploaded as base64 field data.
 - Image blocks and image relations are scanned for internal references.
   Referenced content is planned as a dependency and block or relation URLs are rewritten to the destination.
+  On a server without `++api++`, such as Nick, a relation is written as a path with the UUID of the item that is there after the run: the existing item's when it is skipped, reused, or updated in place.
+  A referenced item skipped for its type is looked for at its destination path: references point to what is there. When nothing is, a relation to it is left out of the payload (neither Plone nor Nick accepts one that does not resolve), and image-block URLs and text links to it keep pointing at the source, where verification lists them.
 - Links to items beamed in the same run are rewritten to their destination wherever they appear: text blocks, teasers, link fields, and rich text.
   A link below an item, such as `/doc/@@download/file` or `/doc#part`, follows it.
   Links to items that are not beamed are left as they are, and verification lists them.
@@ -57,6 +59,14 @@ The browser only starts jobs and observes their state.
   Each folder's children are read a page at a time, in their order, and the destination folder ends up in the same order.
   Referenced items are written before the content that references them, so relations resolve; the folders are then put back in source order.
   One transfer includes at most `MR_SCOTTY_MAX_ITEMS` items (500 by default), counting structural parents and referenced images; a larger folder is refused during preflight.
+- A source URL may be a site root (`https://example.org/` or `https://example.org/Plone`) to beam the whole site.
+  The source root maps onto the destination container, and the rest of the site keeps its paths below it.
+  The root item itself is never created, renamed, or replaced, whatever the conflict policy:
+  - When the destination container is a site root too, the source root's fields and blocks (the home page) update it in place (`PATCH`), and it keeps its own type, id, and UUID.
+    Its type is not mapped or checked: `Plone Site` on Plone and `Site` on Nick are both roots.
+  - Under `skip`, or when the destination is a folder below a site root, the root item is not written: the destination only holds what is beamed.
+  Links to the source home page are rewritten to the destination container.
+  The root counts as one item against `MR_SCOTTY_MAX_ITEMS`.
 - Every item Mr. Scotty writes, structural parents included, is moved to its source workflow state with workflow transitions.
   Plone's REST API lists an item's transitions but not where they lead, so Mr. Scotty picks them by target state from Plone's stock workflows (`publish`, `submit`, `retract`, …), taking up to four steps.
   When the destination workflow cannot reach the state, the item stays where it got to and the report carries a warning; the transfer goes on.
