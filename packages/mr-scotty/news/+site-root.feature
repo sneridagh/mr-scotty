@@ -1,1 +1,0 @@
-Beam a whole site from its root: give the site root (`https://example.org/` or `https://example.org/Plone`) as the source. Its home page fields and blocks update the destination site root in place, and everything inside keeps its path. @sneridagh

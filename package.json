@@ -1,7 +1,7 @@
 {
   "name": "mr-scotty-dev",
   "private": true,
-  "version": "0.0.0",
+  "version": "1.0.1",
   "description": "Mr. Scotty beams content between Plone sites through plone.restapi, from a Plone Aurora control panel.",
   "author": "Victor Fernandez de Alba",
   "homepage": "https://github.com/sneridagh/mr-scotty",

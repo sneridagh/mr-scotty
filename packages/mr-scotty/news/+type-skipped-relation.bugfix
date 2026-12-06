@@ -1,1 +1,0 @@
-Leave out relations to items skipped for their type when nothing is at their destination path, instead of writing a relation that the destination refuses; point them at the item that is there otherwise. Links to such items keep pointing at the source. @sneridagh
